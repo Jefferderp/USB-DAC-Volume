@@ -1,0 +1,47 @@
+plugins { id 'com.android.application' version '8.9.1' }
+android {
+    namespace 'moe.derp.daclift'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'moe.derp.daclift'
+        minSdk 33
+        targetSdk 35
+        versionCode 9
+        versionName '1.6.0'
+        resValue 'string', 'app_version', versionName
+        def revision = providers.environmentVariable('DAC_LIFT_REVISION').getOrElse('local')
+        if (!(revision == 'local' || revision ==~ /[0-9a-f]{40}/)) throw new GradleException('Invalid source revision')
+        resValue 'string', 'source_revision', revision
+    }
+    def keys = System.getenv('DAC_LIFT_SIGNING')
+    if (keys) {
+        signingConfigs {
+            production {
+                storeFile file("${keys}/daclift.p12")
+                storePassword file("${keys}/password").text.trim()
+                keyAlias 'daclift'
+                keyPassword storePassword
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+        buildTypes.release.signingConfig = signingConfigs.production
+    }
+    // Explicit opt-in for an intermediate APK to sign outside the build runner.
+    def offlineSigning = providers.gradleProperty('offlineSigning').orNull == 'true'
+    if (offlineSigning && keys) throw new GradleException('Offline signing requires a keyless build')
+    gradle.taskGraph.whenReady { graph ->
+        if (!keys && graph.allTasks.any { it.path == ':app:signReleaseBundle' || (!offlineSigning && it.path == ':app:packageRelease') }) {
+            throw new GradleException('Set DAC_LIFT_SIGNING for a signed release')
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    testOptions.unitTests.includeAndroidResources = true
+}
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}

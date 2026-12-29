@@ -1,0 +1,52 @@
+name: Release build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'settings.gradle'
+      - '.github/workflows/release.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      DAC_LIFT_REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Check wrapper and Android SDK
+        run: |
+          printf '%s  %s\n' 2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046 gradle/wrapper/gradle-wrapper.jar | sha256sum -c -
+          if [[ ! -f $ANDROID_HOME/platforms/android-35/android.jar || ! -x $ANDROID_HOME/build-tools/35.0.0/apksigner ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          fi
+      - name: Test, lint and assemble release for offline signing
+        run: ./gradlew --no-daemon --console=plain -PofflineSigning=true testDebugUnitTest lintDebug :app:assembleRelease
+      - name: Check package and record digest
+        working-directory: app/build/outputs/apk/release
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging app-release-unsigned.apk > manifest.txt
+          grep -F "package: name='moe.derp.daclift'" manifest.txt
+          grep -Fx "application-label:'USB DAC Volume'" manifest.txt
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c 4 app-release-unsigned.apk
+          sha256sum app-release-unsigned.apk | tee unsigned.sha256 >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-${{ github.sha }}
+          path: |
+            app/build/outputs/apk/release/app-release-unsigned.apk
+            app/build/outputs/apk/release/unsigned.sha256
+          if-no-files-found: error
+          retention-days: 14
